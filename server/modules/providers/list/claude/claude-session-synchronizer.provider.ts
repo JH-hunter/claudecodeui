@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { sessionsDb } from '@/modules/database/index.js';
 import {
   buildLookupMap,
+  buildShortSessionTitle,
   extractFirstValidJsonlData,
   findFilesRecursivelyCreatedAfter,
   normalizeSessionName,
@@ -161,7 +162,11 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
 
     let sessionName = await this.extractSessionTitle(filePath, parsed.sessionId);
     if (!sessionName) {
-      sessionName = nameMap.get(parsed.sessionId);
+      // history.jsonl stores the opening prompt verbatim, which can be a whole
+      // paragraph; shorten it before it becomes the sidebar label. A missing
+      // entry stays undefined so normalizeSessionName can apply its default.
+      const historyPrompt = nameMap.get(parsed.sessionId);
+      sessionName = historyPrompt ? buildShortSessionTitle(historyPrompt) : undefined;
     }
 
     return {
@@ -173,10 +178,12 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
   /**
    * Returns the best available title for one session from its transcript.
    *
-   * Scans forward keeping the last match of each event type, then prefers
+   * Scans forward keeping the last `custom-title`/`ai-title` match, then prefers
    * `custom-title` (a manual `/rename`) over `ai-title` over `last-prompt`.
    * Claude writes `custom-title` immediately before `ai-title`, so a reverse
    * scan that returns its first hit would always lose the manual rename.
+   * The first `last-prompt` is used as the prompt fallback because it carries
+   * the opening request, while later ones are often just "continue".
    *
    * Returns undefined on a missing or unreadable file so sync can continue.
    */
@@ -190,6 +197,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
 
       let foundCustomTitle: string | undefined;
       let foundAiTitle: string | undefined;
+      let foundFirstPrompt: string | undefined;
       let foundLastPrompt: string | undefined;
 
       for (let index = 0; index < lines.length; index += 1) {
@@ -226,12 +234,19 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         } else if (eventType === 'last-prompt') {
           const prompt = typeof data.lastPrompt === 'string' ? data.lastPrompt : undefined;
           if (prompt?.trim()) {
+            foundFirstPrompt ??= prompt;
             foundLastPrompt = prompt;
           }
         }
       }
 
-      return foundCustomTitle || foundAiTitle || foundLastPrompt;
+      // A manual or provider-authored title is already short and meaningful.
+      // Only a raw prompt needs the short-title builder, and the opening prompt
+      // describes the session better than the latest one ("继续").
+      return foundCustomTitle
+        || foundAiTitle
+        || (foundFirstPrompt ? buildShortSessionTitle(foundFirstPrompt) : undefined)
+        || foundLastPrompt;
     } catch {
       // Ignore missing/unreadable files so sync can continue.
     }

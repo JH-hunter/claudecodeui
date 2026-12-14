@@ -5,6 +5,7 @@ import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { useTranslation } from 'react-i18next';
 
@@ -239,10 +240,19 @@ type CodeBlockProps = {
   forceBlock?: boolean;
 };
 
+// Past these sizes a code block pushes the conversation off the screen, so it
+// starts collapsed. The line threshold is the common case; the character
+// threshold catches minified or generated single-line payloads.
+const CODE_BLOCK_COLLAPSE_LINE_THRESHOLD = 16;
+const CODE_BLOCK_COLLAPSE_CHARACTER_THRESHOLD = 1500;
+
 // `node` is destructured out so react-markdown's hast node never reaches the DOM.
 const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: CodeBlockProps) => {
   const { t } = useTranslation('chat');
   const [copied, setCopied] = useState(false);
+  // Whether the reader expanded a long block. Collapsing is the default so a
+  // wall of code does not bury the discussion around it.
+  const [isExpanded, setIsExpanded] = useState(false);
   // Fenced blocks carry a trailing newline in the tree; trim it so the
   // highlighter doesn't render an empty final line.
   const raw = (Array.isArray(children) ? children.join('') : String(children ?? '')).replace(/\n$/, '');
@@ -269,6 +279,14 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
   if (language === 'mermaid') {
     return <MermaidDiagram code={raw} />;
   }
+
+  const lineCount = raw ? raw.split('\n').length : 0;
+  const isCollapsible =
+    lineCount > CODE_BLOCK_COLLAPSE_LINE_THRESHOLD || raw.length > CODE_BLOCK_COLLAPSE_CHARACTER_THRESHOLD;
+  // Collapsed blocks keep the highlighted code mounted and clip its height:
+  // re-highlighting a shorter preview would drop syntax context and remount on
+  // every streaming update.
+  const isClipped = isCollapsible && !isExpanded;
 
   return (
     <div className="group my-3 overflow-hidden rounded-xl border border-border bg-muted/50 shadow-sm dark:bg-zinc-900">
@@ -317,28 +335,55 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
         </button>
       </div>
 
-      <SyntaxHighlighter
-        language={language}
-        style={syntaxTheme.style}
-        customStyle={{
-          margin: 0,
-          borderRadius: 0,
-          fontSize: '0.8125rem',
-          lineHeight: 1.6,
-          padding: '0.5rem 1rem 1rem',
-          // The container owns the background so the label row and code read as one panel.
-          background: 'transparent',
-        }}
-        codeTagProps={{
-          style: {
-            fontFamily:
-              'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-            background: 'transparent',
-          },
-        }}
-      >
-        {raw}
-      </SyntaxHighlighter>
+      <div className="relative">
+        <div className={isClipped ? 'max-h-56 overflow-hidden' : ''}>
+          <SyntaxHighlighter
+            language={language}
+            style={syntaxTheme.style}
+            customStyle={{
+              margin: 0,
+              borderRadius: 0,
+              fontSize: '0.8125rem',
+              lineHeight: 1.6,
+              padding: '0.5rem 1rem 1rem',
+              // The container owns the background so the label row and code read as one panel.
+              background: 'transparent',
+            }}
+            codeTagProps={{
+              style: {
+                fontFamily:
+                  'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                background: 'transparent',
+              },
+            }}
+          >
+            {raw}
+          </SyntaxHighlighter>
+        </div>
+        {isClipped && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-muted/50 to-transparent dark:from-zinc-900"
+          />
+        )}
+      </div>
+
+      {isCollapsible && (
+        <button
+          type="button"
+          onClick={() => setIsExpanded((previous) => !previous)}
+          aria-expanded={isExpanded}
+          className="flex w-full items-center justify-center gap-1 border-t border-border/60 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:bg-muted/60 focus-visible:text-foreground focus-visible:outline-none"
+        >
+          {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          {isExpanded
+            ? t('codeBlock.collapse', { defaultValue: 'Collapse code' })
+            : t('codeBlock.expand', {
+                total: lineCount,
+                defaultValue: 'Show all {{total}} lines',
+              })}
+        </button>
+      )}
     </div>
   );
 };

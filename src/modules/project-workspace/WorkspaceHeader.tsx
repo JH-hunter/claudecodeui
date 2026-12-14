@@ -1,9 +1,9 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, FolderGit2, Hash } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { AppTab, Project, ProjectSession } from '@/shared/types';
-import { cn } from '@/shared/utils';
+import { cn, copyTextToClipboard } from '@/shared/utils';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
 import WorkspaceConnectionStatus from '@/modules/project-workspace/WorkspaceConnectionStatus';
 import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
@@ -21,6 +21,60 @@ type WorkspaceHeaderProps = {
   /** Persists a new title for a session; resolves false when the backend refuses it. */
   onRenameSession: (sessionId: string, summary: string) => Promise<boolean>;
 };
+
+/** Rendered by WorkspaceHeader to label the chat with its project path and session id. */
+function SessionLocationRow({ projectPath, sessionId }: { projectPath: string; sessionId: string | null }) {
+  const { t } = useTranslation();
+  // Confirms the copy click landed; cleared shortly after so the icon resets.
+  const [copied, setCopied] = useState(false);
+  const locationText = sessionId ? `${projectPath}  ${sessionId}` : projectPath;
+
+  const copyLocation = () => {
+    copyTextToClipboard(locationText).then((success) => {
+      if (success) {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }
+    });
+  };
+
+  const copyLabel = sessionId
+    ? t('mainContent.copySessionLocation', { defaultValue: 'Copy project path and session ID' })
+    : t('mainContent.copyProjectPath', { defaultValue: 'Copy project path' });
+
+  return (
+    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 border-t border-border/40 pt-1 text-[11px] leading-tight text-muted-foreground">
+      <FolderGit2 className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
+      <span
+        className="min-w-0 max-w-full flex-shrink truncate font-mono"
+        title={t('mainContent.projectPath', { defaultValue: 'Project path' })}
+      >
+        {projectPath || t('mainContent.noProjectPath', { defaultValue: 'No project path' })}
+      </span>
+      {sessionId && (
+        <>
+          <span className="flex-shrink-0 text-border" aria-hidden="true">•</span>
+          <Hash className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
+          <span
+            className="min-w-0 max-w-full flex-shrink truncate font-mono"
+            title={`${t('mainContent.sessionId', { defaultValue: 'Session ID' })}: ${sessionId}`}
+          >
+            {sessionId}
+          </span>
+        </>
+      )}
+      <button
+        type="button"
+        onClick={copyLocation}
+        title={copyLabel}
+        aria-label={copyLabel}
+        className="ml-auto flex-shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
+      >
+        {copied ? <Check className="h-3 w-3 text-green-600 dark:text-green-500" /> : <Copy className="h-3 w-3" />}
+      </button>
+    </div>
+  );
+}
 
 /** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the scrollable tab bar. */
 export default function WorkspaceHeader({
@@ -157,6 +211,10 @@ export default function WorkspaceHeader({
           </div>
         </div>
       </div>
+      <SessionLocationRow
+        projectPath={selectedProject.fullPath || selectedProject.path || ''}
+        sessionId={selectedSession?.id ?? null}
+      />
     </header>
   );
 }

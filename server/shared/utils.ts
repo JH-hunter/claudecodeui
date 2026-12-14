@@ -1037,6 +1037,71 @@ export function normalizeSessionName(rawValue: string | undefined, fallback: str
   return normalized.slice(0, 120);
 }
 
+/** Character budget for a title built from CJK text, where words are not space-delimited. */
+const SHORT_SESSION_TITLE_MAX_CJK_CHARS = 24;
+
+/** Word budget for a title built from space-delimited text. */
+const SHORT_SESSION_TITLE_MAX_WORDS = 6;
+
+/** Below this many characters the first clause is too terse to stand alone as a title. */
+const SHORT_SESSION_TITLE_MIN_CHARS = 6;
+
+/** Matches CJK ideographs, kana and hangul: scripts whose text has no word spaces. */
+const CJK_CHARACTER_PATTERN = /[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]/;
+
+/**
+ * Builds a short, DeepSeek-style session title from a conversation's opening prompt.
+ *
+ * Provider transcripts often expose only the first (or last) user message, which
+ * can be a multi-paragraph request full of code, links and command wrappers. The
+ * sidebar needs a stable one-line label instead. This strips fenced code, Markdown
+ * noise, HTML/XML wrappers and URLs, keeps the first sentence or clause, and then
+ * caps the result at 24 characters for CJK text or six words for space-delimited
+ * text. Use it whenever a fallback title must be derived from free-form chat text;
+ * pass the caller's localized fallback for empty input.
+ */
+export function buildShortSessionTitle(
+  rawText: string | null | undefined,
+  fallback = 'Untitled Session',
+): string {
+  const source = String(rawText ?? '').replace(/\r\n?/g, '\n');
+
+  // Remove fenced code blocks entirely: their contents never label a session.
+  let text = source.replace(/```[\s\S]*?```/g, ' ');
+  // Keep inline code content but drop the backtick delimiters.
+  text = text.replace(/`([^`]*)`/g, '$1');
+  // Reduce images and links to their visible labels.
+  text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');
+  text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  // Drop XML/HTML wrappers such as <command-name> and <local-command-stdout>.
+  text = text.replace(/<[^>\n]{1,200}>/g, ' ');
+  // Links carry no meaning for a title; their labels are kept above.
+  text = text.replace(/https?:\/\/\S+/g, ' ');
+  text = text.replace(/\s+/g, ' ').trim();
+
+  if (!text) {
+    return fallback;
+  }
+
+  // The first sentence (or comma-delimited clause for CJK) usually states the
+  // request; everything after it is detail the sidebar row cannot show anyway.
+  const firstClause = text.split(/(?<=[。！？!?；;])|(?<=[，,、])/u)[0]?.trim() || text;
+  const trimmedClause = firstClause.replace(/[。！？!?；;，,、.:：]+$/u, '').trim();
+  const candidate = Array.from(trimmedClause).length >= SHORT_SESSION_TITLE_MIN_CHARS
+    ? trimmedClause
+    : text;
+
+  if (!candidate) {
+    return fallback;
+  }
+
+  if (CJK_CHARACTER_PATTERN.test(candidate)) {
+    return Array.from(candidate).slice(0, SHORT_SESSION_TITLE_MAX_CJK_CHARS).join('');
+  }
+
+  return candidate.split(/\s+/).filter(Boolean).slice(0, SHORT_SESSION_TITLE_MAX_WORDS).join(' ');
+}
+
 // ---------------------------
 //----------------- PROVIDER SESSION VALUE NORMALIZATION UTILITIES ------------
 /**

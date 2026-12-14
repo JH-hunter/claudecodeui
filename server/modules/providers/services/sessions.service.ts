@@ -17,7 +17,7 @@ import type {
   NormalizedMessage,
   WorkflowAgentActivity,
 } from '@/shared/index.js';
-import { AppError, createNormalizedMessage, sliceTailPage } from '@/shared/index.js';
+import { AppError, buildShortSessionTitle, createNormalizedMessage, sliceTailPage } from '@/shared/index.js';
 
 /**
  * One session the running-sessions poll reports as busy.
@@ -100,11 +100,11 @@ type SessionDetails = {
   } | null;
 };
 
-const MAX_CLOUDCLI_SESSION_NAME_WORDS = 4;
-
 function buildCloudCliSessionName(initialMessage: string): string {
-  const words = initialMessage.trim().split(/\s+/).filter(Boolean);
-  return words.slice(0, MAX_CLOUDCLI_SESSION_NAME_WORDS).join(' ') || 'Untitled Session';
+  // The app allocates the row before the provider writes any transcript, so the
+  // opening prompt is the only title source available. Keep the label short and
+  // CJK-aware; word-splitting alone turns a Chinese prompt into one huge "word".
+  return buildShortSessionTitle(initialMessage, 'Untitled Session');
 }
 
 /**
@@ -457,8 +457,8 @@ export const sessionsService = {
    * chat, navigates to the returned id immediately, and the id never changes
    * for the lifetime of the conversation. The provider-native id is mapped to
    * this row later, when the provider runtime announces it mid-run. Its title
-   * comes directly from the first visible CloudCLI message and is limited to
-   * four whole words before any provider-owned storage exists.
+   * comes directly from the first visible CloudCLI message and is shortened to
+   * a short, script-aware label before any provider-owned storage exists.
    */
   createAppSession(
     provider: LLMProvider,
